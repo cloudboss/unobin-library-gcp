@@ -15,7 +15,6 @@ import (
 const testModulePath = "github.com/cloudboss/unobin-library-gcp"
 
 var minimalGoldenFiles = []string{
-	"config/configuration.go",
 	"docs/reference-libraries.json",
 	"internal/service/storage/bucket_rsrc.go",
 	"reports/storage/bucket.json",
@@ -80,6 +79,7 @@ func renderMinimalLibrary(t *testing.T, dir string) {
 		Products: []Product{storageIRProduct(t)},
 	})
 	require.NoError(t, err)
+	copyConfigPackage(t, dir)
 }
 
 func storageIRProduct(t *testing.T) Product {
@@ -141,6 +141,16 @@ require github.com/cloudboss/unobin v0.0.0
 replace github.com/cloudboss/unobin => /home/joseph/code/unobin
 `)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), gomod, 0o644))
+}
+
+func copyConfigPackage(t *testing.T, dir string) {
+	t.Helper()
+	source := filepath.Join("..", "..", "config", "configuration.go")
+	target := filepath.Join(dir, "config", "configuration.go")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	contents, err := os.ReadFile(source)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(target, contents, 0o644))
 }
 
 func goFiles(t *testing.T, root string) []string {

@@ -84,6 +84,10 @@ func MarshalReports(products []Product) ([]byte, error) {
 	return json.MarshalIndent(reports, "", "  ")
 }
 
+func MarshalReport(report ExceptionReport) ([]byte, error) {
+	return json.MarshalIndent(report, "", "  ")
+}
+
 func productPath(name string) string {
 	clean := filepath.ToSlash(filepath.Clean(name))
 	if strings.HasPrefix(clean, "products/") {
@@ -297,15 +301,22 @@ func addFieldReportReasons(report ExceptionReport, fields []Field) ExceptionRepo
 	}
 	for _, field := range fields {
 		for _, reason := range field.ExceptionReasons {
-			reasons[reason] = struct{}{}
+			if typeMapperReportReason(reason) {
+				reasons[reason] = struct{}{}
+			}
 		}
 	}
 	report.Reasons = sortedKeys(reasons)
-	if len(report.Reasons) > 0 && report.Mode == ReportModeGenerated {
-		report.Mode = ReportModeNeedsReview
-		report.RecommendedNextStep = "investigator"
-	}
 	return report
+}
+
+func typeMapperReportReason(reason string) bool {
+	switch reason {
+	case "resource-ref-string", "time-string":
+		return true
+	default:
+		return false
+	}
 }
 
 func fieldExceptionReasons(path []string, field *mmapi.Type) []string {

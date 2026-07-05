@@ -87,8 +87,10 @@ type Constraint struct {
 type ReportMode string
 
 const (
-	ReportModeGenerated   ReportMode = "generated"
-	ReportModeNeedsReview ReportMode = "needs-review"
+	ReportModeGenerated           ReportMode = "generated"
+	ReportModeGeneratedWithCommon ReportMode = "generated-with-common"
+	ReportModeManual              ReportMode = "manual"
+	ReportModeNeedsReview         ReportMode = "needs-review"
 )
 
 type ExceptionReport struct {

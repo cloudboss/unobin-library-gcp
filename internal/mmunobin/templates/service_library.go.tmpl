@@ -1,0 +1,30 @@
+{{ .Header }}package {{ .Package }}
+
+import (
+	"github.com/cloudboss/unobin/pkg/runtime"
+
+	"{{ .Module }}/config"
+	svc "{{ .Module }}/internal/service/{{ .Package }}"
+)
+
+type resourcePtr[T, Out any] interface {
+	*T
+	runtime.TypedResource[T, Out, *config.Configuration]
+}
+
+func makeResource[T, Out any, PT resourcePtr[T, Out]]() runtime.ResourceRegistration {
+	return runtime.MakeResource[T, Out, *config.Configuration, PT]()
+}
+
+func Library() *runtime.Library {
+	return &runtime.Library{
+		Name:          {{ q .Alias }},
+		Description:   {{ q .Description }},
+		Configuration: config.LibraryConfiguration(),
+		Resources: map[string]runtime.ResourceRegistration{
+{{- range .Resources }}
+			{{ q .Key }}: makeResource[svc.{{ .GoName }}, *svc.{{ .OutputGoName }}](),
+{{- end }}
+		},
+	}
+}

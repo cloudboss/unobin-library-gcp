@@ -1,0 +1,78 @@
+{{ .Header }}package {{ .Package }}
+
+import (
+	"context"
+	"errors"
+
+{{ if .DefaultFields }}
+	"github.com/cloudboss/unobin/pkg/defaults"
+{{ end -}}
+	"github.com/cloudboss/unobin/pkg/runtime"
+
+	"{{ .Module }}/config"
+)
+
+var err{{ .Resource.GoName }}NotImplemented = errors.New("resource operation is not implemented")
+
+type {{ .Resource.GoName }} struct {
+{{- range .InputFields }}
+	{{ .GoName }} {{ .GoType }} {{ .UBTag }}
+{{- end }}
+}
+
+type {{ .Resource.OutputGoName }} struct {
+{{- range .OutputFields }}
+	{{ .GoName }} {{ .Type.GoType }} {{ .UBTag }}
+{{- end }}
+}
+
+{{- if .DefaultFields }}
+func (r {{ .Resource.GoName }}) Defaults() []defaults.Default {
+	return []defaults.Default{
+{{- range .DefaultFields }}
+		defaults.Value(r.{{ .GoName }}, {{ goValue .DefaultValue }}),
+{{- end }}
+	}
+}
+
+{{ end }}
+func (r *{{ .Resource.GoName }}) SchemaVersion() int { return 1 }
+
+func (r *{{ .Resource.GoName }}) ReplaceFields() []string {
+{{- if .ReplaceFields }}
+	return []string{ {{- range $i, $field := .ReplaceFields }}{{ if $i }}, {{ end }}{{ q $field }}{{- end }} }
+{{- else }}
+	return nil
+{{- end }}
+}
+
+func (r *{{ .Resource.GoName }}) Create(
+	ctx context.Context,
+	cfg *config.Configuration,
+) (*{{ .Resource.OutputGoName }}, error) {
+	return nil, err{{ .Resource.GoName }}NotImplemented
+}
+
+func (r *{{ .Resource.GoName }}) Read(
+	ctx context.Context,
+	cfg *config.Configuration,
+	prior *{{ .Resource.OutputGoName }},
+) (*{{ .Resource.OutputGoName }}, error) {
+	return nil, err{{ .Resource.GoName }}NotImplemented
+}
+
+func (r *{{ .Resource.GoName }}) Update(
+	ctx context.Context,
+	cfg *config.Configuration,
+	prior runtime.Prior[{{ .Resource.GoName }}, *{{ .Resource.OutputGoName }}],
+) (*{{ .Resource.OutputGoName }}, error) {
+	return nil, err{{ .Resource.GoName }}NotImplemented
+}
+
+func (r *{{ .Resource.GoName }}) Delete(
+	ctx context.Context,
+	cfg *config.Configuration,
+	prior *{{ .Resource.OutputGoName }},
+) error {
+	return err{{ .Resource.GoName }}NotImplemented
+}

@@ -101,6 +101,10 @@ func buildProductIR(product *mmapi.Product) (Product, error) {
 	if serviceSlug == "" {
 		serviceSlug = strings.ToLower(product.Name)
 	}
+	baseURL := ""
+	if product.Version != nil {
+		baseURL = product.Version.BaseUrl
+	}
 
 	resources := make([]Resource, 0, len(product.Objects))
 	for _, resource := range product.Objects {
@@ -114,6 +118,7 @@ func buildProductIR(product *mmapi.Product) (Product, error) {
 	return Product{
 		Name:        product.Name,
 		APIName:     product.ApiName,
+		BaseURL:     baseURL,
 		ServiceSlug: serviceSlug,
 		Alias:       ProductAlias(serviceSlug),
 		Resources:   resources,
@@ -147,9 +152,10 @@ func buildResourceIR(product *mmapi.Product, resource *mmapi.Resource) (Resource
 			Update: resource.UpdateVerb,
 			Delete: resource.DeleteVerb,
 		},
-		Async:  buildAsync(resource.GetAsync()),
-		Fields: fields,
-		Report: report,
+		UpdateMask: resource.UpdateMask,
+		Async:      buildAsync(resource.GetAsync()),
+		Fields:     fields,
+		Report:     report,
 	}, nil
 }
 

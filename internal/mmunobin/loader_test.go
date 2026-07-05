@@ -28,7 +28,7 @@ func TestLoadFixtureProducts(t *testing.T) {
 	assert.Equal(t, "Bucket", bucket.ApiName)
 	assert.Equal(t, "POST", bucket.CreateVerb)
 	assert.Equal(t, "GET", bucket.ReadVerb)
-	assert.Equal(t, "PUT", bucket.UpdateVerb)
+	assert.Equal(t, "PATCH", bucket.UpdateVerb)
 	assert.Equal(t, "DELETE", bucket.DeleteVerb)
 	assert.Equal(t, "b/{{name}}?projection=full", bucket.SelfLinkUri())
 
@@ -69,7 +69,7 @@ func TestBuildIRForStorageBucket(t *testing.T) {
 	assert.Equal(t, "Bucket", bucket.GoName)
 	assert.Equal(t, "BucketOutput", bucket.OutputGoName)
 	assert.Equal(t, URLs{
-		Create: "b?project={{project}}",
+		Create: "b?project={{project}}&name={{name}}",
 		Read:   "b/{{name}}?projection=full",
 		Update: "b/{{name}}?projection=full",
 		Delete: "b/{{name}}?projection=full",
@@ -77,9 +77,10 @@ func TestBuildIRForStorageBucket(t *testing.T) {
 	assert.Equal(t, Verbs{
 		Create: "POST",
 		Read:   "GET",
-		Update: "PUT",
+		Update: "PATCH",
 		Delete: "DELETE",
 	}, bucket.Verbs)
+	assert.True(t, bucket.UpdateMask)
 	assert.Nil(t, bucket.Async)
 	assert.Equal(t, ReportModeNeedsReview, bucket.Report.Mode)
 	assert.Equal(t, []string{"resource.exclude-resource"}, bucket.Report.Reasons)

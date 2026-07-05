@@ -5,43 +5,59 @@ package storage
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
+	"strings"
 
-	"github.com/cloudboss/unobin/pkg/defaults"
 	"github.com/cloudboss/unobin/pkg/runtime"
 
 	"github.com/cloudboss/unobin-library-gcp/config"
+	"github.com/cloudboss/unobin-library-gcp/internal/gcptransport"
 )
 
-var errBucketNotImplemented = errors.New("resource operation is not implemented")
-
 type Bucket struct {
-	Project               *string `ub:"project"`
-	Name                  string  `ub:"name"`
-	Location              string  `ub:"location"`
-	DefaultEventBasedHold *bool   `ub:"default-event-based-hold"`
+	Project     string  `ub:"project"`
+	Name        string  `ub:"name"`
+	DisplayName *string `ub:"display-name"`
 }
 
 type BucketOutput struct {
 	SelfLink string `ub:"self-link"`
 }
 
-func (r Bucket) Defaults() []defaults.Default {
-	return []defaults.Default{
-		defaults.Value(r.Location, "US"),
-	}
-}
-
 func (r *Bucket) SchemaVersion() int { return 1 }
 
 func (r *Bucket) ReplaceFields() []string {
-	return []string{"project", "name"}
+	return []string{
+		"project",
+		"name",
+	}
 }
 
 func (r *Bucket) Create(
 	ctx context.Context,
 	cfg *config.Configuration,
 ) (*BucketOutput, error) {
-	return nil, errBucketNotImplemented
+	path, err := gcptransport.ExpandURLTemplate(
+		"b?project={{project}}&name={{name}}",
+		r.urlInputs(),
+		cfg,
+	)
+	if err != nil {
+		return nil, err
+	}
+	out := &BucketOutput{}
+	if err := bucketClient().DoJSON(
+		ctx,
+		cfg,
+		http.MethodPost,
+		path,
+		r.createBody(),
+		out,
+	); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *Bucket) Read(
@@ -49,7 +65,15 @@ func (r *Bucket) Read(
 	cfg *config.Configuration,
 	prior *BucketOutput,
 ) (*BucketOutput, error) {
-	return nil, errBucketNotImplemented
+	path, err := r.readPath(cfg, prior)
+	if err != nil {
+		return nil, err
+	}
+	out := &BucketOutput{}
+	if err := bucketClient().DoJSON(ctx, cfg, http.MethodGet, path, nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *Bucket) Update(
@@ -57,7 +81,31 @@ func (r *Bucket) Update(
 	cfg *config.Configuration,
 	prior runtime.Prior[Bucket, *BucketOutput],
 ) (*BucketOutput, error) {
-	return nil, errBucketNotImplemented
+	body, updateMask := r.updateBody(prior.Inputs)
+	if len(updateMask) == 0 {
+		if prior.Observed != nil {
+			return prior.Observed, nil
+		}
+		return r.Read(ctx, cfg, prior.Outputs)
+	}
+
+	path, err := r.updatePath(cfg, prior.Outputs)
+	if err != nil {
+		return nil, err
+	}
+
+	path, err = bucketAddQuery(path, map[string]string{
+		"updateMask": strings.Join(updateMask, ","),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	out := &BucketOutput{}
+	if err := bucketClient().DoJSON(ctx, cfg, http.MethodPatch, path, body, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *Bucket) Delete(
@@ -65,5 +113,97 @@ func (r *Bucket) Delete(
 	cfg *config.Configuration,
 	prior *BucketOutput,
 ) error {
-	return errBucketNotImplemented
+	path, err := r.deletePath(cfg, prior)
+	if err != nil {
+		return err
+	}
+	if err := bucketClient().DoJSON(ctx, cfg, http.MethodDelete, path, nil, nil); err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func bucketClient() *gcptransport.Client {
+	return gcptransport.NewClient(
+		"storage",
+		"https://storage.googleapis.com/storage/v1/",
+		nil,
+	)
+}
+
+func (r *Bucket) urlInputs() map[string]any {
+	inputs := make(map[string]any)
+	inputs["name"] = r.Name
+	inputs["project"] = r.Project
+	return inputs
+}
+
+func (r *Bucket) createBody() map[string]any {
+	body := make(map[string]any)
+	if r.DisplayName != nil {
+		body["displayName"] = *r.DisplayName
+	}
+	return body
+}
+
+func (r *Bucket) updateBody(prior Bucket) (map[string]any, []string) {
+	body := make(map[string]any)
+	updateMask := make([]string, 0)
+	if runtime.Changed(prior.DisplayName, r.DisplayName) {
+		if r.DisplayName == nil {
+			body["displayName"] = nil
+		} else {
+			body["displayName"] = *r.DisplayName
+		}
+		updateMask = append(updateMask, "displayName")
+	}
+	return body, updateMask
+}
+
+func (r *Bucket) readPath(
+	cfg *config.Configuration,
+	prior *BucketOutput,
+) (string, error) {
+	if prior != nil && prior.SelfLink != "" {
+		return prior.SelfLink, nil
+	}
+	return gcptransport.ExpandURLTemplate("b/{{name}}?projection=full", r.urlInputs(), cfg)
+}
+
+func (r *Bucket) updatePath(
+	cfg *config.Configuration,
+	prior *BucketOutput,
+) (string, error) {
+	if prior != nil && prior.SelfLink != "" {
+		return prior.SelfLink, nil
+	}
+	return gcptransport.ExpandURLTemplate("b/{{name}}?projection=full", r.urlInputs(), cfg)
+}
+
+func (r *Bucket) deletePath(
+	cfg *config.Configuration,
+	prior *BucketOutput,
+) (string, error) {
+	if prior != nil && prior.SelfLink != "" {
+		return prior.SelfLink, nil
+	}
+	return gcptransport.ExpandURLTemplate("b/{{name}}?projection=full", r.urlInputs(), cfg)
+}
+
+func bucketAddQuery(path string, values map[string]string) (string, error) {
+	parsed, err := url.Parse(path)
+	if err != nil {
+		return "", err
+	}
+	query := parsed.Query()
+	for key, value := range values {
+		if value != "" {
+			query.Set(key, value)
+		}
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
 }

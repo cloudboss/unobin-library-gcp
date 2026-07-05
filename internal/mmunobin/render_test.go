@@ -61,6 +61,16 @@ func TestRenderedMinimalLibraryCompiles(t *testing.T) {
 	runCommand(t, dir, "go", "test", "./...")
 }
 
+func TestRenderedStorageBucketCRUDRuntime(t *testing.T) {
+	dir := t.TempDir()
+	renderMinimalLibrary(t, dir)
+	writeGeneratedGoMod(t, dir)
+	writeGeneratedRuntimeTests(t, dir)
+	runCommand(t, dir, "gofmt", append([]string{"-w"}, goFiles(t, dir)...)...)
+	runCommand(t, dir, "go", "mod", "tidy")
+	runCommand(t, dir, "go", "test", "./internal/service/storage")
+}
+
 func renderMinimalLibraryFiles(t *testing.T) map[string][]byte {
 	t.Helper()
 	files, err := RenderFiles(RenderOptions{
@@ -80,6 +90,7 @@ func renderMinimalLibrary(t *testing.T, dir string) {
 	})
 	require.NoError(t, err)
 	copyConfigPackage(t, dir)
+	copyTransportPackage(t, dir)
 }
 
 func storageIRProduct(t *testing.T) Product {
@@ -143,6 +154,15 @@ replace github.com/cloudboss/unobin => /home/joseph/code/unobin
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), gomod, 0o644))
 }
 
+func writeGeneratedRuntimeTests(t *testing.T, dir string) {
+	t.Helper()
+	source := filepath.Join("testdata", "runtime", "bucket_runtime_test.go")
+	target := filepath.Join(dir, "internal", "service", "storage", "bucket_runtime_test.go")
+	contents, err := os.ReadFile(source)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(target, contents, 0o644))
+}
+
 func copyConfigPackage(t *testing.T, dir string) {
 	t.Helper()
 	source := filepath.Join("..", "..", "config", "configuration.go")
@@ -151,6 +171,31 @@ func copyConfigPackage(t *testing.T, dir string) {
 	contents, err := os.ReadFile(source)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(target, contents, 0o644))
+}
+
+func copyTransportPackage(t *testing.T, dir string) {
+	t.Helper()
+	sourceRoot := filepath.Join("..", "gcptransport")
+	targetRoot := filepath.Join(dir, "internal", "gcptransport")
+	err := filepath.WalkDir(sourceRoot, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(sourceRoot, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(targetRoot, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, contents, 0o644)
+	})
+	require.NoError(t, err)
 }
 
 func goFiles(t *testing.T, root string) []string {

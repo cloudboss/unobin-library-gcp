@@ -8,6 +8,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -39,15 +40,36 @@ type serviceLibraryTemplateData struct {
 	Resources   []Resource
 }
 
+type renderMethods struct {
+	Create string
+	Read   string
+	Update string
+	Delete string
+}
+
 type resourceTemplateData struct {
 	Header        string
 	Package       string
 	Module        string
+	Product       Product
 	Resource      Resource
+	UpdateMask    bool
 	InputFields   []Field
 	OutputFields  []Field
 	DefaultFields []Field
 	ReplaceFields []string
+	BodyFields    []Field
+	UpdateFields  []Field
+	URLInputs     []urlInputEntry
+	SelfLinkField *Field
+	Methods       renderMethods
+	ClientFunc    string
+	AddQueryFunc  string
+}
+
+type urlInputEntry struct {
+	Name  string
+	Field Field
 }
 
 func RenderLibrary(options RenderOptions) error {
@@ -133,11 +155,25 @@ func renderResourceFile(module string, product Product, resource Resource) ([]by
 		Header:        generatedCodeHeader,
 		Package:       product.ServiceSlug,
 		Module:        module,
+		Product:       product,
 		Resource:      resource,
+		UpdateMask:    resource.UpdateMask,
 		InputFields:   topLevelInputFields(resource),
 		OutputFields:  topLevelOutputFields(resource),
 		DefaultFields: defaultFields(resource),
 		ReplaceFields: replaceFields(resource),
+		BodyFields:    requestBodyFields(resource),
+		UpdateFields:  updateBodyFields(resource),
+		URLInputs:     urlInputEntries(resource),
+		SelfLinkField: selfLinkOutputFieldPtr(resource),
+		Methods: renderMethods{
+			Create: httpMethodConstant(resource.Verbs.Create),
+			Read:   httpMethodConstant(resource.Verbs.Read),
+			Update: httpMethodConstant(resource.Verbs.Update),
+			Delete: httpMethodConstant(resource.Verbs.Delete),
+		},
+		ClientFunc:   clientFuncName(resource),
+		AddQueryFunc: addQueryFuncName(resource),
 	})
 }
 
@@ -236,6 +272,133 @@ func replaceFields(resource Resource) []string {
 		}
 	}
 	return fields
+}
+
+func requestBodyFields(resource Resource) []Field {
+	fields := make([]Field, 0)
+	for _, field := range topLevelInputFields(resource) {
+		if field.Kind == FieldKindProperty && !field.Output {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
+func updateBodyFields(resource Resource) []Field {
+	fields := make([]Field, 0)
+	for _, field := range requestBodyFields(resource) {
+		if !field.Replace {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
+var renderTemplateTokenPattern = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)\s*\}\}`)
+
+func urlInputEntries(resource Resource) []urlInputEntry {
+	tokens := resourceURLTokens(resource)
+	seen := make(map[string]struct{})
+	entries := make([]urlInputEntry, 0)
+	for _, field := range topLevelInputFields(resource) {
+		for _, name := range urlInputNames(field) {
+			if _, ok := tokens[name]; !ok {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			entries = append(entries, urlInputEntry{Name: name, Field: field})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name < entries[j].Name
+	})
+	return entries
+}
+
+func resourceURLTokens(resource Resource) map[string]struct{} {
+	tokens := make(map[string]struct{})
+	for _, template := range []string{
+		resource.URLs.Create,
+		resource.URLs.Read,
+		resource.URLs.Update,
+		resource.URLs.Delete,
+	} {
+		for _, match := range renderTemplateTokenPattern.FindAllStringSubmatch(template, -1) {
+			if len(match) > 1 {
+				tokens[match[1]] = struct{}{}
+			}
+		}
+	}
+	return tokens
+}
+
+func urlInputNames(field Field) []string {
+	values := []string{
+		field.APIName,
+		field.UBName,
+		strings.ReplaceAll(field.UBName, "-", "_"),
+	}
+	seen := make(map[string]struct{}, len(values))
+	names := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		names = append(names, value)
+	}
+	return names
+}
+
+func selfLinkOutputFieldPtr(resource Resource) *Field {
+	for _, field := range topLevelOutputFields(resource) {
+		if field.Type.GoType != "string" {
+			continue
+		}
+		if field.APIName == "selfLink" || field.UBName == "self-link" {
+			field := field
+			return &field
+		}
+	}
+	return nil
+}
+
+func clientFuncName(resource Resource) string {
+	return lowerFirst(resource.GoName) + "Client"
+}
+
+func addQueryFuncName(resource Resource) string {
+	return lowerFirst(resource.GoName) + "AddQuery"
+}
+
+func lowerFirst(name string) string {
+	if name == "" {
+		return ""
+	}
+	return strings.ToLower(name[:1]) + name[1:]
+}
+
+func httpMethodConstant(method string) string {
+	switch strings.ToUpper(method) {
+	case "DELETE":
+		return "http.MethodDelete"
+	case "GET":
+		return "http.MethodGet"
+	case "PATCH":
+		return "http.MethodPatch"
+	case "POST":
+		return "http.MethodPost"
+	case "PUT":
+		return "http.MethodPut"
+	default:
+		return strconv.Quote(method)
+	}
 }
 
 func goValueLiteral(value any) string {

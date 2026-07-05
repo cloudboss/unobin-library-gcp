@@ -3,16 +3,20 @@
 import (
 	"context"
 	"errors"
+	"net/http"
+{{- if .UpdateMask }}
+	"net/url"
+	"strings"
+{{- end }}
 
 {{ if .DefaultFields }}
 	"github.com/cloudboss/unobin/pkg/defaults"
-{{ end -}}
+{{ end }}
 	"github.com/cloudboss/unobin/pkg/runtime"
 
 	"{{ .Module }}/config"
+	"{{ .Module }}/internal/gcptransport"
 )
-
-var err{{ .Resource.GoName }}NotImplemented = errors.New("resource operation is not implemented")
 
 type {{ .Resource.GoName }} struct {
 {{- range .InputFields }}
@@ -35,12 +39,16 @@ func (r {{ .Resource.GoName }}) Defaults() []defaults.Default {
 	}
 }
 
-{{ end }}
+{{- end }}
 func (r *{{ .Resource.GoName }}) SchemaVersion() int { return 1 }
 
 func (r *{{ .Resource.GoName }}) ReplaceFields() []string {
 {{- if .ReplaceFields }}
-	return []string{ {{- range $i, $field := .ReplaceFields }}{{ if $i }}, {{ end }}{{ q $field }}{{- end }} }
+	return []string{
+{{- range .ReplaceFields }}
+		{{ q . }},
+{{- end }}
+	}
 {{- else }}
 	return nil
 {{- end }}
@@ -50,7 +58,26 @@ func (r *{{ .Resource.GoName }}) Create(
 	ctx context.Context,
 	cfg *config.Configuration,
 ) (*{{ .Resource.OutputGoName }}, error) {
-	return nil, err{{ .Resource.GoName }}NotImplemented
+	path, err := gcptransport.ExpandURLTemplate(
+		{{ q .Resource.URLs.Create }},
+		r.urlInputs(),
+		cfg,
+	)
+	if err != nil {
+		return nil, err
+	}
+	out := &{{ .Resource.OutputGoName }}{}
+	if err := {{ .ClientFunc }}().DoJSON(
+		ctx,
+		cfg,
+		{{ .Methods.Create }},
+		path,
+		r.createBody(),
+		out,
+	); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *{{ .Resource.GoName }}) Read(
@@ -58,7 +85,15 @@ func (r *{{ .Resource.GoName }}) Read(
 	cfg *config.Configuration,
 	prior *{{ .Resource.OutputGoName }},
 ) (*{{ .Resource.OutputGoName }}, error) {
-	return nil, err{{ .Resource.GoName }}NotImplemented
+	path, err := r.readPath(cfg, prior)
+	if err != nil {
+		return nil, err
+	}
+	out := &{{ .Resource.OutputGoName }}{}
+	if err := {{ .ClientFunc }}().DoJSON(ctx, cfg, {{ .Methods.Read }}, path, nil, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *{{ .Resource.GoName }}) Update(
@@ -66,7 +101,35 @@ func (r *{{ .Resource.GoName }}) Update(
 	cfg *config.Configuration,
 	prior runtime.Prior[{{ .Resource.GoName }}, *{{ .Resource.OutputGoName }}],
 ) (*{{ .Resource.OutputGoName }}, error) {
-	return nil, err{{ .Resource.GoName }}NotImplemented
+	body, updateMask := r.updateBody(prior.Inputs)
+	if len(updateMask) == 0 {
+		if prior.Observed != nil {
+			return prior.Observed, nil
+		}
+		return r.Read(ctx, cfg, prior.Outputs)
+	}
+
+{{ if not .UpdateMask }}
+	body = r.createBody()
+{{ end }}
+	path, err := r.updatePath(cfg, prior.Outputs)
+	if err != nil {
+		return nil, err
+	}
+{{ if .UpdateMask }}
+	path, err = {{ .AddQueryFunc }}(path, map[string]string{
+		"updateMask": strings.Join(updateMask, ","),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+{{ end }}
+	out := &{{ .Resource.OutputGoName }}{}
+	if err := {{ .ClientFunc }}().DoJSON(ctx, cfg, {{ .Methods.Update }}, path, body, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *{{ .Resource.GoName }}) Delete(
@@ -74,5 +137,124 @@ func (r *{{ .Resource.GoName }}) Delete(
 	cfg *config.Configuration,
 	prior *{{ .Resource.OutputGoName }},
 ) error {
-	return err{{ .Resource.GoName }}NotImplemented
+	path, err := r.deletePath(cfg, prior)
+	if err != nil {
+		return err
+	}
+	if err := {{ .ClientFunc }}().DoJSON(ctx, cfg, {{ .Methods.Delete }}, path, nil, nil); err != nil {
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
+
+func {{ .ClientFunc }}() *gcptransport.Client {
+	return gcptransport.NewClient(
+		{{ q .Product.ServiceSlug }},
+		{{ q .Product.BaseURL }},
+		nil,
+	)
+}
+
+func (r *{{ .Resource.GoName }}) urlInputs() map[string]any {
+	inputs := make(map[string]any)
+{{- range .URLInputs }}
+{{- if .Field.Pointer }}
+	if r.{{ .Field.GoName }} != nil {
+		inputs[{{ q .Name }}] = *r.{{ .Field.GoName }}
+	}
+{{- else }}
+	inputs[{{ q .Name }}] = r.{{ .Field.GoName }}
+{{- end }}
+{{- end }}
+	return inputs
+}
+
+func (r *{{ .Resource.GoName }}) createBody() map[string]any {
+	body := make(map[string]any)
+{{- range .BodyFields }}
+{{- if .Pointer }}
+	if r.{{ .GoName }} != nil {
+		body[{{ q .APIName }}] = *r.{{ .GoName }}
+	}
+{{- else }}
+	body[{{ q .APIName }}] = r.{{ .GoName }}
+{{- end }}
+{{- end }}
+	return body
+}
+
+func (r *{{ .Resource.GoName }}) updateBody(prior {{ .Resource.GoName }}) (map[string]any, []string) {
+	body := make(map[string]any)
+	updateMask := make([]string, 0)
+{{- range .UpdateFields }}
+	if runtime.Changed(prior.{{ .GoName }}, r.{{ .GoName }}) {
+{{- if .Pointer }}
+		if r.{{ .GoName }} == nil {
+			body[{{ q .APIName }}] = nil
+		} else {
+			body[{{ q .APIName }}] = *r.{{ .GoName }}
+		}
+{{- else }}
+		body[{{ q .APIName }}] = r.{{ .GoName }}
+{{- end }}
+		updateMask = append(updateMask, {{ q .APIName }})
+	}
+{{- end }}
+	return body, updateMask
+}
+
+func (r *{{ .Resource.GoName }}) readPath(
+	cfg *config.Configuration,
+	prior *{{ .Resource.OutputGoName }},
+) (string, error) {
+{{- if .SelfLinkField }}
+	if prior != nil && prior.{{ .SelfLinkField.GoName }} != "" {
+		return prior.{{ .SelfLinkField.GoName }}, nil
+	}
+{{- end }}
+	return gcptransport.ExpandURLTemplate({{ q .Resource.URLs.Read }}, r.urlInputs(), cfg)
+}
+
+func (r *{{ .Resource.GoName }}) updatePath(
+	cfg *config.Configuration,
+	prior *{{ .Resource.OutputGoName }},
+) (string, error) {
+{{- if .SelfLinkField }}
+	if prior != nil && prior.{{ .SelfLinkField.GoName }} != "" {
+		return prior.{{ .SelfLinkField.GoName }}, nil
+	}
+{{- end }}
+	return gcptransport.ExpandURLTemplate({{ q .Resource.URLs.Update }}, r.urlInputs(), cfg)
+}
+
+func (r *{{ .Resource.GoName }}) deletePath(
+	cfg *config.Configuration,
+	prior *{{ .Resource.OutputGoName }},
+) (string, error) {
+{{- if .SelfLinkField }}
+	if prior != nil && prior.{{ .SelfLinkField.GoName }} != "" {
+		return prior.{{ .SelfLinkField.GoName }}, nil
+	}
+{{- end }}
+	return gcptransport.ExpandURLTemplate({{ q .Resource.URLs.Delete }}, r.urlInputs(), cfg)
+}
+
+{{ if .UpdateMask }}
+func {{ .AddQueryFunc }}(path string, values map[string]string) (string, error) {
+	parsed, err := url.Parse(path)
+	if err != nil {
+		return "", err
+	}
+	query := parsed.Query()
+	for key, value := range values {
+		if value != "" {
+			query.Set(key, value)
+		}
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+{{- end }}

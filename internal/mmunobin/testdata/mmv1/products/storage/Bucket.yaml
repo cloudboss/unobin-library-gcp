@@ -1,29 +1,29 @@
 ---
 name: Bucket
 description: A storage bucket.
-base_url: b?project={{project}}
+base_url: b
+create_url: b?project={{project}}&name={{name}}
 self_link: b/{{name}}?projection=full
 collection_url_key: items
 exclude_resource: true
 kind: storage#bucket
+update_mask: true
+update_verb: PATCH
 parameters:
   - name: project
     type: String
     description: A valid API project identifier.
+    required: true
     immutable: true
-properties:
   - name: name
     type: String
     description: The bucket name.
     required: true
     immutable: true
-  - name: location
+properties:
+  - name: displayName
     type: String
-    description: The bucket location.
-    default_value: US
-  - name: defaultEventBasedHold
-    type: Boolean
-    description: Whether new objects get an event based hold.
+    description: The bucket display name.
   - name: selfLink
     type: String
     description: The bucket URL.

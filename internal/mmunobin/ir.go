@@ -3,6 +3,7 @@ package mmunobin
 type Product struct {
 	Name        string
 	APIName     string
+	BaseURL     string
 	ServiceSlug string
 	Alias       string
 	Resources   []Resource
@@ -15,6 +16,7 @@ type Resource struct {
 	OutputGoName string
 	URLs         URLs
 	Verbs        Verbs
+	UpdateMask   bool
 	Async        *Async
 	Fields       []Field
 	Report       ExceptionReport

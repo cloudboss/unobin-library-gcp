@@ -1,0 +1,13 @@
+{
+  "product": "storage",
+  "resource": "Bucket",
+  "key": "bucket",
+  "mode": "needs-review",
+  "reasons": [
+    "resource.exclude-resource"
+  ],
+  "source_files": [
+    "products/storage/Bucket.yaml"
+  ],
+  "recommended_next_step": "investigator"
+}

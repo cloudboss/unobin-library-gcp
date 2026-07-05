@@ -1,0 +1,11 @@
+{
+  "libraries": [
+    {
+      "title": "Storage",
+      "slug": "storage",
+      "package": "service/storage",
+      "module": "github.com/cloudboss/unobin-library-gcp//service/storage",
+      "alias": "gcp-storage"
+    }
+  ]
+}

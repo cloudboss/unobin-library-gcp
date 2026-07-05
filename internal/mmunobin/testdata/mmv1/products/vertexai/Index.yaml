@@ -1,0 +1,56 @@
+---
+name: Index
+description: A Vertex AI index.
+base_url: projects/{{project}}/locations/{{region}}/indexes
+self_link: projects/{{project}}/locations/{{region}}/indexes/{{name}}
+create_url: projects/{{project}}/locations/{{region}}/indexes
+update_mask: true
+update_verb: PATCH
+async:
+  type: OpAsync
+  operation:
+    base_url: '{{op_id}}'
+  actions: [create, delete, update]
+  result:
+    resource_inside_response: true
+custom_code:
+  custom_update: templates/terraform/custom_update/vertex_ai_index.go.tmpl
+parameters:
+  - name: region
+    type: String
+    description: The index region.
+    url_param_only: true
+    immutable: true
+properties:
+  - name: name
+    type: String
+    description: The resource name of the index.
+    output: true
+  - name: displayName
+    type: String
+    description: The display name of the index.
+    required: true
+  - name: metadata
+    type: NestedObject
+    description: Additional information about the index.
+    required: true
+    properties:
+      - name: contentsDeltaUri
+        type: String
+        description: The Cloud Storage path for index content changes.
+        custom_flatten: templates/terraform/custom_flatten/vertex_ai_index_ignore_contents_delta_uri.go.tmpl
+      - name: isCompleteOverwrite
+        type: Boolean
+        description: Whether index content changes replace existing content.
+        custom_flatten: templates/terraform/custom_flatten/vertex_ai_index_ignore_is_complete_overwrite.go.tmpl
+        default_value: false
+      - name: config
+        type: NestedObject
+        description: The index config.
+        required: true
+        immutable: true
+        properties:
+          - name: dimensions
+            type: Integer
+            description: The vector dimensions.
+            required: true

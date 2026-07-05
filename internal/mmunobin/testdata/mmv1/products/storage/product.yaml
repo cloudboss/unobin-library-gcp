@@ -1,0 +1,8 @@
+---
+name: Storage
+display_name: Cloud Storage
+scopes:
+  - https://www.googleapis.com/auth/devstorage.full_control
+versions:
+  - name: ga
+    base_url: https://storage.googleapis.com/storage/v1/

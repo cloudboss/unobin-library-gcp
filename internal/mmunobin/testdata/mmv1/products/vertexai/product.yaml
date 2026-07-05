@@ -1,0 +1,8 @@
+---
+name: VertexAI
+display_name: Vertex AI
+scopes:
+  - https://www.googleapis.com/auth/cloud-platform
+versions:
+  - name: ga
+    base_url: https://{{region}}-aiplatform.googleapis.com/v1/

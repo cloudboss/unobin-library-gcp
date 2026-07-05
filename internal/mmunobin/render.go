@@ -18,6 +18,12 @@ type RenderOptions struct {
 	Products []Product
 }
 
+type renderField struct {
+	Name string
+	Type string
+	Tag  string
+}
+
 func RenderLibrary(options RenderOptions) error {
 	if options.OutDir == "" {
 		return fmt.Errorf("output directory is required")
@@ -91,23 +97,60 @@ func RenderFiles(options RenderOptions) (map[string][]byte, error) {
 }
 
 func renderConfigFile() ([]byte, error) {
-	type configField struct {
-		Name string
-		Type string
-		Tag  string
+	writeStruct := func(builder *strings.Builder, name string, fields []renderField) {
+		fmt.Fprintf(builder, "type %s struct {\n", name)
+		for _, field := range fields {
+			if field.Tag == "" {
+				fmt.Fprintf(builder, "\t%s %s\n", field.Name, field.Type)
+				continue
+			}
+			fmt.Fprintf(builder, "\t%s %s %s\n", field.Name, field.Type, field.Tag)
+		}
+		builder.WriteString("}\n\n")
 	}
-	fields := []configField{
+
+	var builder strings.Builder
+	builder.WriteString(generatedCodeHeader)
+	builder.WriteString("package config\n\n")
+	builder.WriteString("import (\n")
+	builder.WriteString("\t\"encoding/json\"\n\n")
+	builder.WriteString("\t\"github.com/cloudboss/unobin/pkg/defaults\"\n")
+	builder.WriteString("\t\"github.com/cloudboss/unobin/pkg/sdk/cfg\"\n")
+	builder.WriteString(")\n\n")
+	writeStruct(&builder, "Configuration", configFields())
+	writeStruct(&builder, "Credentials", credentialFields())
+	writeStruct(&builder, "ExternalCredentials", externalCredentialFields())
+	renderExplicitAuthTypes(&builder, writeStruct)
+	renderCredentialJSON(&builder)
+	renderExplicitAuth(&builder)
+	renderConfigDefaults(&builder)
+	renderLibraryConfiguration(&builder)
+	return formatGo(builder.String())
+}
+
+func configFields() []renderField {
+	return []renderField{
 		{Name: "Project", Type: "*string", Tag: UBTag("project", false)},
 		{Name: "BillingProject", Type: "*string", Tag: UBTag("billing-project", false)},
 		{Name: "Region", Type: "*string", Tag: UBTag("region", false)},
 		{Name: "Zone", Type: "*string", Tag: UBTag("zone", false)},
-		{Name: "CredentialsJSON", Type: "*string", Tag: UBTag("credentials-json", true)},
+		{Name: "Credentials", Type: "*Credentials", Tag: UBTag("credentials", false)},
 		{Name: "CredentialsFile", Type: "*string", Tag: UBTag("credentials-file", false)},
+		{
+			Name: "ExternalCredentials",
+			Type: "*ExternalCredentials",
+			Tag:  UBTag("external-credentials", false),
+		},
 		{Name: "AccessToken", Type: "*string", Tag: UBTag("access-token", true)},
 		{
 			Name: "ImpersonateServiceAccount",
 			Type: "*string",
 			Tag:  UBTag("impersonate-service-account", false),
+		},
+		{
+			Name: "ImpersonateDelegates",
+			Type: "*[]string",
+			Tag:  UBTag("impersonate-service-account-delegates", false),
 		},
 		{Name: "Scopes", Type: "*[]string", Tag: UBTag("scopes", false)},
 		{Name: "Endpoints", Type: "*map[string]string", Tag: UBTag("endpoints", false)},
@@ -119,19 +162,148 @@ func renderConfigFile() ([]byte, error) {
 		{Name: "RequestReason", Type: "*string", Tag: UBTag("request-reason", false)},
 		{Name: "RequestTimeout", Type: "*string", Tag: UBTag("request-timeout", false)},
 	}
+}
 
-	var builder strings.Builder
-	builder.WriteString(generatedCodeHeader)
-	builder.WriteString("package config\n\n")
-	builder.WriteString("import (\n")
-	builder.WriteString("\t\"github.com/cloudboss/unobin/pkg/defaults\"\n")
-	builder.WriteString("\t\"github.com/cloudboss/unobin/pkg/sdk/cfg\"\n")
-	builder.WriteString(")\n\n")
-	builder.WriteString("type Configuration struct {\n")
-	for _, field := range fields {
-		fmt.Fprintf(&builder, "\t%s %s %s\n", field.Name, field.Type, field.Tag)
+func credentialFields() []renderField {
+	return []renderField{
+		{Name: "Type", Type: "string", Tag: UBTag("type", false)},
+		{Name: "ProjectID", Type: "*string", Tag: UBTag("project-id", false)},
+		{Name: "PrivateKeyID", Type: "*string", Tag: UBTag("private-key-id", false)},
+		{Name: "PrivateKey", Type: "*string", Tag: UBTag("private-key", true)},
+		{Name: "ClientEmail", Type: "*string", Tag: UBTag("client-email", false)},
+		{Name: "ClientID", Type: "*string", Tag: UBTag("client-id", false)},
+		{Name: "ClientSecret", Type: "*string", Tag: UBTag("client-secret", true)},
+		{Name: "RefreshToken", Type: "*string", Tag: UBTag("refresh-token", true)},
+		{Name: "AuthURI", Type: "*string", Tag: UBTag("auth-uri", false)},
+		{Name: "TokenURI", Type: "*string", Tag: UBTag("token-uri", false)},
+		{
+			Name: "AuthProviderX509CertURL",
+			Type: "*string",
+			Tag:  UBTag("auth-provider-x509-cert-url", false),
+		},
+		{
+			Name: "ClientX509CertURL",
+			Type: "*string",
+			Tag:  UBTag("client-x509-cert-url", false),
+		},
+		{Name: "UniverseDomain", Type: "*string", Tag: UBTag("universe-domain", false)},
+		{Name: "QuotaProjectID", Type: "*string", Tag: UBTag("quota-project-id", false)},
 	}
+}
+
+func externalCredentialFields() []renderField {
+	return []renderField{
+		{Name: "Audience", Type: "string", Tag: ubJSONTag("audience", "audience", false)},
+		{
+			Name: "ServiceAccountEmail",
+			Type: "string",
+			Tag:  ubJSONTag("service-account-email", "service_account_email", false),
+		},
+		{
+			Name: "IdentityToken",
+			Type: "string",
+			Tag:  ubJSONTag("identity-token", "identity_token", true),
+		},
+	}
+}
+
+func ubJSONTag(ubName string, jsonName string, sensitive bool) string {
+	value := ubName
+	if sensitive {
+		value += ",sensitive"
+	}
+	return "`ub:\"" + value + "\" json:\"" + jsonName + "\"`"
+}
+
+func renderExplicitAuthTypes(
+	builder *strings.Builder,
+	writeStruct func(*strings.Builder, string, []renderField),
+) {
+	builder.WriteString("type ExplicitAuthKind string\n\n")
+	builder.WriteString("const (\n")
+	builder.WriteString("\tExplicitAuthSDKDefault ExplicitAuthKind = \"sdk-default\"\n")
+	builder.WriteString("\tExplicitAuthExternalCredentials ")
+	builder.WriteString("ExplicitAuthKind = \"external-credentials\"\n")
+	builder.WriteString("\tExplicitAuthAccessToken ExplicitAuthKind = \"access-token\"\n")
+	builder.WriteString("\tExplicitAuthCredentials ExplicitAuthKind = \"credentials\"\n")
+	builder.WriteString("\tExplicitAuthCredentialsFile ")
+	builder.WriteString("ExplicitAuthKind = \"credentials-file\"\n")
+	builder.WriteString(")\n\n")
+	writeStruct(builder, "ExplicitAuth", []renderField{
+		{Name: "Kind", Type: "ExplicitAuthKind"},
+		{Name: "Credentials", Type: "*Credentials"},
+		{Name: "CredentialsFile", Type: "string"},
+		{Name: "ExternalCredentials", Type: "*ExternalCredentials"},
+		{Name: "AccessToken", Type: "string"},
+	})
+}
+
+func renderCredentialJSON(builder *strings.Builder) {
+	builder.WriteString("func (c Credentials) JSON() ([]byte, error) {\n")
+	builder.WriteString("\tvalues := make(map[string]any)\n")
+	builder.WriteString("\tif c.Type != \"\" {\n")
+	builder.WriteString("\t\tvalues[\"type\"] = c.Type\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("\taddJSONValue(values, \"project_id\", c.ProjectID)\n")
+	builder.WriteString("\taddJSONValue(values, \"private_key_id\", c.PrivateKeyID)\n")
+	builder.WriteString("\taddJSONValue(values, \"private_key\", c.PrivateKey)\n")
+	builder.WriteString("\taddJSONValue(values, \"client_email\", c.ClientEmail)\n")
+	builder.WriteString("\taddJSONValue(values, \"client_id\", c.ClientID)\n")
+	builder.WriteString("\taddJSONValue(values, \"client_secret\", c.ClientSecret)\n")
+	builder.WriteString("\taddJSONValue(values, \"refresh_token\", c.RefreshToken)\n")
+	builder.WriteString("\taddJSONValue(values, \"auth_uri\", c.AuthURI)\n")
+	builder.WriteString("\taddJSONValue(values, \"token_uri\", c.TokenURI)\n")
+	builder.WriteString("\taddJSONValue(\n")
+	builder.WriteString("\t\tvalues,\n")
+	builder.WriteString("\t\t\"auth_provider_x509_cert_url\",\n")
+	builder.WriteString("\t\tc.AuthProviderX509CertURL,\n")
+	builder.WriteString("\t)\n")
+	builder.WriteString("\taddJSONValue(values, \"client_x509_cert_url\", c.ClientX509CertURL)\n")
+	builder.WriteString("\taddJSONValue(values, \"universe_domain\", c.UniverseDomain)\n")
+	builder.WriteString("\taddJSONValue(values, \"quota_project_id\", c.QuotaProjectID)\n")
+	builder.WriteString("\treturn json.Marshal(values)\n")
 	builder.WriteString("}\n\n")
+	builder.WriteString("func addJSONValue(values map[string]any, key string, value *string) {\n")
+	builder.WriteString("\tif value != nil {\n")
+	builder.WriteString("\t\tvalues[key] = *value\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("}\n\n")
+}
+
+func renderExplicitAuth(builder *strings.Builder) {
+	builder.WriteString("func (c *Configuration) ExplicitAuth() ExplicitAuth {\n")
+	builder.WriteString("\tif c == nil {\n")
+	builder.WriteString("\t\treturn ExplicitAuth{Kind: ExplicitAuthSDKDefault}\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("\tif c.ExternalCredentials != nil {\n")
+	builder.WriteString("\t\treturn ExplicitAuth{\n")
+	builder.WriteString("\t\t\tKind: ExplicitAuthExternalCredentials,\n")
+	builder.WriteString("\t\t\tExternalCredentials: c.ExternalCredentials,\n")
+	builder.WriteString("\t\t}\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("\tif c.AccessToken != nil && *c.AccessToken != \"\" {\n")
+	builder.WriteString("\t\treturn ExplicitAuth{\n")
+	builder.WriteString("\t\t\tKind: ExplicitAuthAccessToken,\n")
+	builder.WriteString("\t\t\tAccessToken: *c.AccessToken,\n")
+	builder.WriteString("\t\t}\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("\tif c.Credentials != nil {\n")
+	builder.WriteString("\t\treturn ExplicitAuth{\n")
+	builder.WriteString("\t\t\tKind: ExplicitAuthCredentials,\n")
+	builder.WriteString("\t\t\tCredentials: c.Credentials,\n")
+	builder.WriteString("\t\t}\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("\tif c.CredentialsFile != nil && *c.CredentialsFile != \"\" {\n")
+	builder.WriteString("\t\treturn ExplicitAuth{\n")
+	builder.WriteString("\t\t\tKind: ExplicitAuthCredentialsFile,\n")
+	builder.WriteString("\t\t\tCredentialsFile: *c.CredentialsFile,\n")
+	builder.WriteString("\t\t}\n")
+	builder.WriteString("\t}\n")
+	builder.WriteString("\treturn ExplicitAuth{Kind: ExplicitAuthSDKDefault}\n")
+	builder.WriteString("}\n\n")
+}
+
+func renderConfigDefaults(builder *strings.Builder) {
 	builder.WriteString("func (c Configuration) Defaults() []defaults.Default {\n")
 	builder.WriteString("\treturn []defaults.Default{\n")
 	builder.WriteString("\t\tdefaults.NullableValue(c.Scopes, []string{\n")
@@ -141,6 +313,9 @@ func renderConfigFile() ([]byte, error) {
 	builder.WriteString("\t\tdefaults.NullableValue(c.RequestTimeout, \"120s\"),\n")
 	builder.WriteString("\t}\n")
 	builder.WriteString("}\n\n")
+}
+
+func renderLibraryConfiguration(builder *strings.Builder) {
 	builder.WriteString("func LibraryConfiguration() ")
 	builder.WriteString("*cfg.ConfigurationType[*Configuration] {\n")
 	builder.WriteString("\treturn &cfg.ConfigurationType[*Configuration]{\n")
@@ -150,7 +325,6 @@ func renderConfigFile() ([]byte, error) {
 	builder.WriteString("\t\t},\n")
 	builder.WriteString("\t}\n")
 	builder.WriteString("}\n")
-	return formatGo(builder.String())
 }
 
 func renderServiceLibrary(module string, product Product) ([]byte, error) {

@@ -64,6 +64,33 @@ func PascalName(name string) string {
 	}
 
 	parts := strings.Split(KebabName(name), "-")
+	return pascalParts(parts)
+}
+
+func SingularPascalName(name string) string {
+	if name == "" {
+		return ""
+	}
+
+	parts := strings.Split(KebabName(name), "-")
+	if len(parts) > 0 {
+		last := parts[len(parts)-1]
+		switch {
+		case strings.HasSuffix(last, "ies") && len(last) > 3:
+			last = strings.TrimSuffix(last, "ies") + "y"
+		case strings.HasSuffix(last, "s") && !strings.HasSuffix(last, "ss"):
+			last = strings.TrimSuffix(last, "s")
+		}
+		parts[len(parts)-1] = last
+	}
+	return pascalParts(parts)
+}
+
+func ProductAlias(serviceSlug string) string {
+	return "gcp-" + serviceSlug
+}
+
+func pascalParts(parts []string) string {
 	var builder strings.Builder
 	for _, part := range parts {
 		if part == "" {

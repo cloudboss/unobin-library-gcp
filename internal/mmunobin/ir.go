@@ -28,11 +28,16 @@ type Field struct {
 	Kind             FieldKind
 	Required         bool
 	Optional         bool
+	Input            bool
 	Output           bool
+	OutputValue      bool
 	DefaultFromAPI   bool
 	DefaultValue     any
 	Sensitive        bool
 	Replace          bool
+	Pointer          bool
+	GoType           string
+	UBTag            string
 	Type             Type
 	Constraints      []Constraint
 	ExceptionReasons []string
@@ -67,7 +72,11 @@ type Async struct {
 }
 
 type Type struct {
-	Kind string
+	Kind    string
+	GoType  string
+	Element *Type
+	Value   *Type
+	Fields  []Field
 }
 
 type Constraint struct {

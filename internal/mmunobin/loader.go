@@ -56,7 +56,11 @@ func LoadProducts(options LoadOptions) ([]*mmapi.Product, error) {
 func BuildIR(products []*mmapi.Product) ([]Product, error) {
 	ir := make([]Product, 0, len(products))
 	for _, product := range products {
-		ir = append(ir, buildProductIR(product))
+		productIR, err := buildProductIR(product)
+		if err != nil {
+			return nil, err
+		}
+		ir = append(ir, productIR)
 	}
 	return ir, nil
 }
@@ -88,7 +92,7 @@ func productPath(name string) string {
 	return filepath.Join("products", clean)
 }
 
-func buildProductIR(product *mmapi.Product) Product {
+func buildProductIR(product *mmapi.Product) (Product, error) {
 	serviceSlug := product.ApiName
 	if serviceSlug == "" {
 		serviceSlug = strings.ToLower(product.Name)
@@ -96,21 +100,32 @@ func buildProductIR(product *mmapi.Product) Product {
 
 	resources := make([]Resource, 0, len(product.Objects))
 	for _, resource := range product.Objects {
-		resources = append(resources, buildResourceIR(product, resource))
+		resourceIR, err := buildResourceIR(product, resource)
+		if err != nil {
+			return Product{}, err
+		}
+		resources = append(resources, resourceIR)
 	}
 
 	return Product{
 		Name:        product.Name,
 		APIName:     product.ApiName,
 		ServiceSlug: serviceSlug,
-		Alias:       "gcp-" + serviceSlug,
+		Alias:       ProductAlias(serviceSlug),
 		Resources:   resources,
-	}
+	}, nil
 }
 
-func buildResourceIR(product *mmapi.Product, resource *mmapi.Resource) Resource {
+func buildResourceIR(product *mmapi.Product, resource *mmapi.Resource) (Resource, error) {
 	key := KebabName(resource.Name)
 	goName := PascalName(resource.Name)
+	fields, err := buildFields(resource, goName)
+	if err != nil {
+		return Resource{}, fmt.Errorf("build fields for %s: %w", resource.Name, err)
+	}
+	report := classifyResource(product, resource, key)
+	report = addFieldReportReasons(report, fields)
+
 	return Resource{
 		Name:         resource.Name,
 		Key:          key,
@@ -129,9 +144,9 @@ func buildResourceIR(product *mmapi.Product, resource *mmapi.Resource) Resource 
 			Delete: resource.DeleteVerb,
 		},
 		Async:  buildAsync(resource.GetAsync()),
-		Fields: buildFields(resource),
-		Report: classifyResource(product, resource, key),
-	}
+		Fields: fields,
+		Report: report,
+	}, nil
 }
 
 func buildAsync(async *mmapi.Async) *Async {
@@ -150,50 +165,147 @@ func buildAsync(async *mmapi.Async) *Async {
 	return result
 }
 
-func buildFields(resource *mmapi.Resource) []Field {
+func buildFields(resource *mmapi.Resource, resourceGoName string) ([]Field, error) {
 	fields := make([]Field, 0, len(resource.Parameters)+len(resource.Properties))
 	for _, parameter := range resource.Parameters {
-		appendField(&fields, FieldKindParameter, nil, parameter)
+		field, err := buildField(FieldKindParameter, nil, resourceGoName, parameter)
+		if err != nil {
+			return nil, err
+		}
+		appendFlattenedField(&fields, field)
 	}
 	for _, property := range resource.Properties {
-		appendField(&fields, FieldKindProperty, nil, property)
+		field, err := buildField(FieldKindProperty, nil, resourceGoName, property)
+		if err != nil {
+			return nil, err
+		}
+		appendFlattenedField(&fields, field)
 	}
-	return fields
+	return applyReplaceRules(fields, resource.Immutable), nil
 }
 
-func appendField(fields *[]Field, kind FieldKind, parent []string, field *mmapi.Type) {
+func buildField(
+	kind FieldKind,
+	parent []string,
+	parentGoName string,
+	field *mmapi.Type,
+) (Field, error) {
 	ubName := KebabName(field.Name)
 	path := appendPath(parent, ubName)
-	*fields = append(*fields, Field{
+	mapping, err := mapType(field, TypeContext{ParentGoName: parentGoName}, kind, path)
+	if err != nil {
+		return Field{}, err
+	}
+	pointer := inputPointer(field)
+	goType := mapping.Type.GoType
+	if pointer {
+		goType = "*" + goType
+	}
+	reasons := append(fieldExceptionReasons(path, field), mapping.ExceptionReasons...)
+
+	return Field{
 		Path:             path,
-		APIName:          field.ApiName,
+		APIName:          fieldAPIName(field),
 		UBName:           ubName,
 		GoName:           PascalName(field.Name),
 		Kind:             kind,
 		Required:         field.Required,
 		Optional:         !field.Required && !field.Output,
+		Input:            !field.Output,
 		Output:           field.Output,
+		OutputValue:      field.Output || field.DefaultFromApi,
 		DefaultFromAPI:   field.DefaultFromApi,
 		DefaultValue:     field.DefaultValue,
 		Sensitive:        field.Sensitive,
 		Replace:          field.Immutable,
-		Type:             Type{Kind: field.Type},
-		ExceptionReasons: fieldExceptionReasons(path, field),
-	})
+		Pointer:          pointer,
+		GoType:           goType,
+		UBTag:            UBTag(ubName, field.Sensitive),
+		Type:             mapping.Type,
+		Constraints:      mapping.Constraints,
+		ExceptionReasons: reasons,
+	}, nil
+}
 
-	for _, child := range field.Properties {
-		appendField(fields, kind, path, child)
+func appendFlattenedField(fields *[]Field, field Field) {
+	*fields = append(*fields, field)
+	for _, child := range field.Type.Fields {
+		appendFlattenedField(fields, child)
 	}
-	if field.ItemType != nil {
-		for _, child := range field.ItemType.Properties {
-			appendField(fields, kind, path, child)
+	if field.Type.Element != nil {
+		for _, child := range field.Type.Element.Fields {
+			appendFlattenedField(fields, child)
 		}
 	}
-	if field.ValueType != nil {
-		for _, child := range field.ValueType.Properties {
-			appendField(fields, kind, path, child)
+	if field.Type.Value != nil {
+		for _, child := range field.Type.Value.Fields {
+			appendFlattenedField(fields, child)
 		}
 	}
+}
+
+func fieldAPIName(field *mmapi.Type) string {
+	if field.ApiName != "" {
+		return field.ApiName
+	}
+	return field.Name
+}
+
+func inputPointer(field *mmapi.Type) bool {
+	if field.Required || field.Output || field.DefaultValue != nil {
+		return false
+	}
+	return true
+}
+
+func UBTag(name string, sensitive bool) string {
+	value := name
+	if sensitive {
+		value += ",sensitive"
+	}
+	return "`ub:\"" + value + "\"`"
+}
+
+func applyReplaceRules(fields []Field, resourceImmutable bool) []Field {
+	topLevelReplace := make(map[string]struct{})
+	for _, field := range fields {
+		if len(field.Path) <= 1 || !field.Replace {
+			continue
+		}
+		topLevelReplace[field.Path[0]] = struct{}{}
+	}
+
+	for i := range fields {
+		if len(fields[i].Path) != 1 || !fields[i].Input {
+			continue
+		}
+		if resourceImmutable {
+			fields[i].Replace = true
+			continue
+		}
+		if _, ok := topLevelReplace[fields[i].Path[0]]; ok {
+			fields[i].Replace = true
+		}
+	}
+	return fields
+}
+
+func addFieldReportReasons(report ExceptionReport, fields []Field) ExceptionReport {
+	reasons := make(map[string]struct{}, len(report.Reasons))
+	for _, reason := range report.Reasons {
+		reasons[reason] = struct{}{}
+	}
+	for _, field := range fields {
+		for _, reason := range field.ExceptionReasons {
+			reasons[reason] = struct{}{}
+		}
+	}
+	report.Reasons = sortedKeys(reasons)
+	if len(report.Reasons) > 0 && report.Mode == ReportModeGenerated {
+		report.Mode = ReportModeNeedsReview
+		report.RecommendedNextStep = "investigator"
+	}
+	return report
 }
 
 func fieldExceptionReasons(path []string, field *mmapi.Type) []string {
